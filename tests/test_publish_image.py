@@ -167,15 +167,28 @@ def test_publish_variants_handle_palette_png(monkeypatch):
 
 
 def test_publish_display_webp_capped_at_max_side(monkeypatch):
-    """A 4K output is shrunk once to _WEBP_MAX_SIDE for the display WEBP; the
-    archival PNG keeps full size and variants still derive at their widths."""
+    """A 4K output is shrunk once to _WEBP_MAX_SIDE for the display WEBP, keeps
+    a full-size WEBP for promotional use, and variants still derive at their widths."""
     events = []
     _record_uploads(monkeypatch, events)
     _publish(_png_sized(3000, 4000))
-    displays = [e for e in events if e[0] == "upload" and e[1] == "red_0_deadbeef"]
-    assert {(e[2], e[3].get("ext", "png")) for e in displays} == {
-        ((3000, 4000), "png"), ((1536, 2048), "webp")}
+    uploads = {e[1]: e for e in events if e[0] == "upload"}
+    assert uploads["red_0_deadbeef"][2] == (1536, 2048)
+    full = uploads["red_0_deadbeef_full"]
+    assert full[2] == (3000, 4000)
+    assert full[3]["ext"] == "webp" and full[3]["cache_control"] == "31536000"
     assert _variants(events)["red_0_deadbeef_1200"][2] == (1200, 1600)
+
+
+def test_publish_keeps_no_png(monkeypatch):
+    """No PNG is stored, and an output within the display cap gets no full-size
+    copy: the display WEBP already is full size."""
+    events = []
+    _record_uploads(monkeypatch, events)
+    _publish(_png_sized(2048, 2048))
+    uploads = [e for e in events if e[0] == "upload"]
+    assert all(e[3].get("ext") == "webp" for e in uploads)
+    assert "red_0_deadbeef_full" not in {e[1] for e in uploads}
 
 
 def test_encode_webp_unchanged():
@@ -229,7 +242,7 @@ def test_real_photo_upload_is_not_marked_as_ai(monkeypatch):
 
 # ---------------- parallel uploads ----------------
 
-_UPLOADS_PER_PUBLISH = 5  # archival PNG + display WEBP + 150/600/1200 variants
+_UPLOADS_PER_PUBLISH = 4  # display WEBP + 150/600/1200 variants
 
 
 def test_publish_uploads_run_concurrently(monkeypatch):

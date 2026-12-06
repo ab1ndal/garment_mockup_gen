@@ -159,9 +159,9 @@ def test_approve_logs_every_stage(client, monkeypatch, caplog):
         assert f" {stage}=" in approve
     pub = next(m for m in lines if m.startswith("publish timing"))
     assert "outcome=ok" in pub
-    for stage in ("next_order", "upload_png", "encode_webp", "upload_webp",
+    for stage in ("next_order", "encode_webp", "upload_webp",
                   "upload_webp_150", "upload_webp_600", "upload_webp_1200",
-                  "upload_webp_all", "wait_png", "write_rows", "total"):
+                  "upload_webp_all", "write_rows", "total"):
         assert f" {stage}=" in pub
     assert any(m.startswith("request method=POST path=/api/generate/approve status=200 ms=")
                for m in lines)
