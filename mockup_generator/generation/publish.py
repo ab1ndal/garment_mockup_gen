@@ -1,7 +1,8 @@
 """Shared publish path for approved mockups.
 
-Uploads the PNG, its display WEBP and 150/600/1200px WEBP size variants to the
-public ``mockups`` bucket and *appends* a new
+Uploads the display WEBP and 150/600/1200px WEBP size variants to the public
+``mockups`` bucket (plus a full-size WEBP when the output is larger than the
+display cap; no PNG is kept) and *appends* a new
 ``productimages`` row — every approve is kept, so multiple designs for the same
 ``(productid, color, phototheme)`` coexist instead of overwriting one another.
 The display order (the next append position) is baked into the Storage key, so
@@ -29,11 +30,12 @@ log = logging.getLogger(__name__)
 
 _WEBP_QUALITY = 85
 
-# Longest side of the web display variant. The archival PNG keeps the model's
-# full output; this copy only ever feeds an <img> on the storefront, where 2048
-# is already generous. Beyond it the encode cost climbs faster than the value: a
-# 4K re-encode holds the decoded RGB buffer plus libwebp's own ARGB copy at once,
-# ~227 MB per call against a 512 MB instance.
+# Longest side of the web display variant. A larger output also keeps a
+# full-size ``_full`` copy (below); this display copy only ever feeds an <img>
+# on the storefront, where 2048 is already generous. Beyond it the encode cost
+# climbs faster than the value: a 4K re-encode holds the decoded RGB buffer
+# plus libwebp's own ARGB copy at once, ~227 MB per call against a 512 MB
+# instance.
 _WEBP_MAX_SIDE = 2048
 
 # Approvals arrive on FastAPI's request threadpool, which is far wider than this
@@ -42,6 +44,16 @@ _WEBP_MAX_SIDE = 2048
 # peak bounded without making a reviewer wait on a queue in practice, since
 # approvals are hand-driven one card at a time.
 _ENCODE_SLOTS = threading.Semaphore(2)
+
+# An output larger than _WEBP_MAX_SIDE also keeps a full-size copy as
+# ``{key}_full.webp`` for promotional material, the only use beyond the
+# storefront (owner, 2026-12-06). It replaces the archival PNG, which cost ~5 MB
+# a publish and was never read. Quality 92 keeps it print-grade at a tenth of the
+# PNG size. A full-size encode is the memory peak the cap above avoids, so only
+# one runs at a time across approvals.
+_FULL_SUFFIX = "_full"
+_FULL_QUALITY = 92
+_FULL_ENCODE_SLOT = threading.Semaphore(1)
 
 # Fixed-width copies the storefront requests as ``{key}_{width}.webp`` instead of
 # resizing on the fly. The naming is a contract with the storefront and the
@@ -84,7 +96,8 @@ def _encode_webp(png: bytes) -> bytes:
 
 def _encode_web_images(png: bytes, key: str, xmp: bytes = b"") -> list[tuple[str, bytes, str | None]]:
     """Encode the display WEBP and its size variants as ``(key, bytes,
-    cache_control)``, display first.
+    cache_control)``, display first, then the full-size copy when the source
+    is larger than ``_WEBP_MAX_SIDE``.
 
     The PNG is decoded once, capped at ``_WEBP_MAX_SIDE``, and every encode
     derives from that copy; only one resized copy is alive at a time. Holds an
@@ -92,6 +105,11 @@ def _encode_web_images(png: bytes, key: str, xmp: bytes = b"") -> list[tuple[str
     they upload.
     """
     with _ENCODE_SLOTS, Image.open(BytesIO(png)) as img:
+        full = None
+        if max(img.size) > _WEBP_MAX_SIDE:
+            with _FULL_ENCODE_SLOT:
+                full = (f"{key}{_FULL_SUFFIX}", _webp_bytes(img, _FULL_QUALITY, xmp),
+                        _VARIANT_CACHE_CONTROL)
         img.thumbnail((_WEBP_MAX_SIDE, _WEBP_MAX_SIDE))
         encoded = [(key, _webp_bytes(img, _WEBP_QUALITY, xmp), None)]
         # Palette images would resize with NEAREST (Pillow forces it for "P").
@@ -106,6 +124,8 @@ def _encode_web_images(png: bytes, key: str, xmp: bytes = b"") -> list[tuple[str
             encoded.append((f"{key}_{width}", _webp_bytes(variant, _VARIANT_QUALITY, xmp),
                             _VARIANT_CACHE_CONTROL))
             del variant
+    if full:
+        encoded.append(full)
     return encoded
 
 
@@ -197,20 +217,7 @@ def _publish_image(
     slug = storage_client.slugify(color)
     stem = "_".join(p for p in (slug, str(order)) if p)
     key = f"{stem}_{storage_client.short_hex()}"
-    # Keep the PNG as archival; the DB references the web-optimized WEBP under
-    # the same key stem (different extension, no collision).
-    # The archival PNG is the largest upload, so it goes up while the WEBPs
-    # encode rather than after them.
-    def upload_archival():
-        with timed(timings, "upload_png"):
-            return storage_client.upload_mockup(productid, png, key)
-
-    # wait_png > 0 means the archival PNG upload outlasted all the WEBP work.
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        archival = pool.submit(upload_archival)
-        public_url = upload_web_images(productid, png, key, timings, ai_generated=True)
-        with timed(timings, "wait_png"):
-            archival.result()
+    public_url = upload_web_images(productid, png, key, timings, ai_generated=True)
 
     with timed(timings, "write_rows"):
         variation_id = publish_repo.write_rows(
