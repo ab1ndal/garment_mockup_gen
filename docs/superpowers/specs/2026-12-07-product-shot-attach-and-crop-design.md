@@ -1,6 +1,6 @@
 # Product Shots: attach an image, crop it as the website shows it
 
-Date: 2026-12-07. Status: design, awaiting owner approval.
+Date: 2026-12-07. Status: implemented (branch feat/product-shot-attach-crop).
 
 ## Intent
 
