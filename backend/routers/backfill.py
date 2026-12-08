@@ -93,9 +93,10 @@ def list_items(status: str = items_repo.PENDING, offset: int = 0, limit: int = 2
         raise HTTPException(status_code=400, detail=f"Unknown status: {status}")
     rows, total = items_repo.page(db, status=status, offset=offset, limit=limit,
                                   category=category or None)
-    thumbs = drive_client.thumbnails_for(
-        [{"file_id": r.file_id, "thumbnail_link": r.thumbnail_link} for r in rows]
-    ) if rows else {}
+    # Not r.thumbnail_link: Drive thumbnail links expire within hours, and an
+    # expired one falls back to a public URL that private files can't serve.
+    thumbs = {t["id"]: t["thumbnail_url"]
+              for t in drive_client.thumbnails_for_ids([r.file_id for r in rows])}
 
     items = [
         BackfillItem(
