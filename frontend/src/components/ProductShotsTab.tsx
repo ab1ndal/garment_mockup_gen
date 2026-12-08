@@ -32,6 +32,7 @@ import {
 } from "../api";
 import CropFrame from "./CropFrame";
 import { defaultFrame } from "./cropMath";
+import { frameIsCurrent } from "./shotReady";
 import { CheckIcon, ImageIcon, UploadIcon } from "./icons";
 import StorefrontPreview from "./StorefrontPreview";
 import { AutoTitleDetailField } from "./TitleDetailField";
@@ -128,6 +129,9 @@ export default function ProductShotsTab() {
   const active = editing?.kind === "drive" ? editing.img : null;
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [frame, setFrame] = useState<CropRect | null>(null);
+  // the image whose size `natural` holds, and the params a Drive preview was rendered from
+  const [measuredSrc, setMeasuredSrc] = useState<string | null>(null);
+  const [previewParamsKey, setPreviewParamsKey] = useState<string | null>(null);
   const [params, setParams] = useState<EditParams>(DEFAULT_EDIT_PARAMS);
   const [color, setColor] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
@@ -233,6 +237,8 @@ export default function ProductShotsTab() {
     setPreview(null);
     setNatural(null);
     setFrame(null);
+    setMeasuredSrc(null);
+    setPreviewParamsKey(null);
     setColor("");
   };
 
@@ -262,27 +268,40 @@ export default function ProductShotsTab() {
     im.onload = () => {
       if (!live) return;
       const { naturalWidth: w, naturalHeight: h } = im;
-      setNatural((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }));
+      // Same update as the new size, so no render pairs it with the old frame.
+      if (!natural || natural.w !== w || natural.h !== h) {
+        setNatural({ w, h });
+        setFrame(defaultFrame(w, h));
+      }
+      setMeasuredSrc(frameSrc);
     };
     im.src = frameSrc;
     return () => {
       live = false;
     };
-  }, [frameSrc]);
-  useEffect(() => {
-    setFrame(natural ? defaultFrame(natural.w, natural.h) : null);
-  }, [natural]);
+  }, [frameSrc]); // natural is only compared here; re-measuring follows the image, not the size
+
+  const frameCurrent = frameIsCurrent({
+    isDrive: editing?.kind === "drive",
+    frameSrc,
+    measuredSrc,
+    previewParamsKey,
+    paramsKey: JSON.stringify(params),
+  });
 
   // debounced live preview whenever the active image or params change
   const reqId = useRef(0);
   useEffect(() => {
     if (!active) return;
     const id = ++reqId.current;
+    const key = JSON.stringify(params);
     setPreviewing(true);
     const t = setTimeout(() => {
       previewImportShot(active.id, params)
         .then((r) => {
-          if (id === reqId.current) setPreview(r.preview);
+          if (id !== reqId.current) return;
+          setPreview(r.preview);
+          setPreviewParamsKey(key);
         })
         .catch((e) => {
           if (id === reqId.current) setError(msg(e));
@@ -616,9 +635,9 @@ export default function ProductShotsTab() {
                   </figcaption>
                 </figure>
               )}
-              {frameSrc && natural && frame ? (
+              {measuredSrc && natural && frame ? (
                 <CropFrame
-                  src={frameSrc}
+                  src={measuredSrc}
                   naturalW={natural.w}
                   naturalH={natural.h}
                   value={frame}
@@ -725,9 +744,9 @@ export default function ProductShotsTab() {
                 </>
               )}
 
-              {frameSrc && natural && frame && (
+              {measuredSrc && natural && frame && (
                 <StorefrontPreview
-                  src={frameSrc}
+                  src={measuredSrc}
                   naturalW={natural.w}
                   naturalH={natural.h}
                   frame={frame}
@@ -764,7 +783,7 @@ export default function ProductShotsTab() {
                 <button
                   className="btn-primary"
                   style={{ minHeight: 44 }}
-                  disabled={publishing || (!!active && previewing) || !frame}
+                  disabled={publishing || !frameCurrent || !frame}
                   onClick={doPublish}
                 >
                   {publishing && <span className="spinner" aria-hidden />} Approve &amp;
