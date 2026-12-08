@@ -198,14 +198,3 @@ def test_scan_skips_reserved_subfolders(monkeypatch):
 
     out = drive_client.scan_folder_of_folders("ROOT")
     assert {i["file_id"] for i in out} == {"a", "b"}   # reserved folders excluded
-
-
-def test_thumbnails_for_uses_attach(monkeypatch):
-    monkeypatch.setattr(drive_client, "_clients", lambda: (object(), object()))
-    monkeypatch.setattr(drive_client, "_attach_thumbnails",
-                        lambda session, files: {f["id"]: {"thumbnail_url": f"data:{f['id']}"} for f in files})
-    out = drive_client.thumbnails_for([
-        {"file_id": "a", "thumbnail_link": "link-a"},
-        {"file_id": "b", "thumbnail_link": "link-b"},
-    ])
-    assert out == {"a": "data:a", "b": "data:b"}

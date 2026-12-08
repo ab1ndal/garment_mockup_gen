@@ -513,13 +513,3 @@ def scan_folder_of_folders(root_id: str) -> list[dict]:
         for f in sub:
             items.append(_scan_item(f, sf["id"], sf.get("name", sf["id"])))
     return items
-
-
-def thumbnails_for(items: list[dict]) -> dict[str, str]:
-    """Return ``{file_id: data_uri}`` for a page of scan items, fetched in parallel."""
-    if not items:
-        return {}
-    _, session = _clients()
-    files = [{"id": i["file_id"], "thumbnailLink": i.get("thumbnail_link")} for i in items]
-    got = _attach_thumbnails(session, files)
-    return {fid: v["thumbnail_url"] for fid, v in got.items()}

@@ -49,8 +49,14 @@ def test_items_paginates_and_enriches(client, monkeypatch):
     monkeypatch.setattr(bf.items_repo, "page",
                         lambda db, *, status, offset, limit, category: ([_row("a", name="Saree"),
                                                                          _row("b", "BCBAD")], 2))
-    monkeypatch.setattr(bf.drive_client, "thumbnails_for",
-                        lambda items: {i["file_id"]: f"data:{i['file_id']}" for i in items})
+    asked = []
+
+    def fresh_thumbs(ids):
+        asked.extend(ids)
+        return [{"id": i, "thumbnail_url": f"data:{i}"} for i in ids]
+    # Stored thumbnailLinks expire within hours, so the list must ask Drive for
+    # fresh ones by file id rather than reuse the link saved at scan time.
+    monkeypatch.setattr(bf.drive_client, "thumbnails_for_ids", fresh_thumbs)
 
     r = client.get("/api/backfill/items?status=pending&offset=0&limit=20")
     assert r.status_code == 200
@@ -59,6 +65,7 @@ def test_items_paginates_and_enriches(client, monkeypatch):
     a = next(i for i in body["items"] if i["file_id"] == "a")
     assert a["product_name"] == "Saree" and a["unknown_product"] is False
     assert a["thumbnail_url"] == "data:a"
+    assert asked == ["a", "b"]
     bad = next(i for i in body["items"] if i["file_id"] == "b")
     assert bad["unknown_product"] is True   # productid present but no product row
 
@@ -73,7 +80,7 @@ def test_items_passes_category_and_reports_each_items_category(client, monkeypat
         return [row], 41
 
     monkeypatch.setattr(bf.items_repo, "page", fake_page)
-    monkeypatch.setattr(bf.drive_client, "thumbnails_for", lambda items: {})
+    monkeypatch.setattr(bf.drive_client, "thumbnails_for_ids", lambda ids: [])
 
     r = client.get("/api/backfill/items?status=skipped&category=SA&offset=20&limit=20")
     assert r.status_code == 200
