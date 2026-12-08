@@ -246,3 +246,16 @@ def test_publish_upload_frame_out_of_bounds_is_422(client, monkeypatch):
     r = _post_upload(client, _png(quadrants(800, 800)), '{"x": 0.5, "y": 0, "w": 0.75, "h": 1}')
     assert r.status_code == 422
     assert "upload" not in calls and "insert" not in calls
+
+
+def test_publish_upload_too_many_pixels_is_413_before_decoding(client, monkeypatch):
+    from tests.test_crop_frame import quadrants
+    calls = {}
+    _patch_publish_tail(monkeypatch, calls)
+    monkeypatch.setattr(im, "_MAX_ATTACH_PIXELS", 30 * 40 - 1)
+    decoded = []
+    monkeypatch.setattr(im.edit_pipeline, "normalize_source", lambda raw: decoded.append(1))
+    r = _post_upload(client, _png(quadrants(30, 40)), FULL)
+    assert r.status_code == 413
+    assert "megapixels" in r.json()["detail"]
+    assert decoded == [] and "upload" not in calls

@@ -113,7 +113,8 @@ def _blur_fill(img: Image.Image, size: tuple[int, int]) -> Image.Image:
 
 def crop_to_frame(img: Image.Image, rect: CropRect) -> Image.Image:
     """The exact 3:4 image the frame shows, at the photo's own resolution."""
-    img = img.convert("RGB")
+    if img.mode != "RGB":  # avoid another full-size copy of a large photo
+        img = img.convert("RGB")
     width, height = img.size
     rect = validate_frame(rect, width, height)
     out_w = max(1, round(rect.w * width))

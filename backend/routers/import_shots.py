@@ -37,6 +37,8 @@ log = logging.getLogger(__name__)
 
 _PRODUCT_SHOT_THEME = "Product Shot"
 _MAX_ATTACH_BYTES = 25 * 1024 * 1024
+# A 25 MB JPEG can still decode to 100+ MP (~450 MB per RGB copy); cap it before decoding.
+_MAX_ATTACH_PIXELS = 50_000_000
 _ATTACH_FORMATS = {"JPEG", "PNG", "WEBP"}
 
 
@@ -182,15 +184,24 @@ def publish_upload(
 ):
     """Publish an attached image exactly as framed: orientation and crop only,
     no adjustment. Nothing is stored before this call."""
-    raw = file.file.read()
+    raw = file.file.read(_MAX_ATTACH_BYTES + 1)  # never hold more than the limit
     if len(raw) > _MAX_ATTACH_BYTES:
         raise HTTPException(status_code=413, detail="Image is larger than 25 MB.")
     try:
         with Image.open(BytesIO(raw)) as probe:
-            fmt = probe.format
+            fmt, (pw, ph) = probe.format, probe.size
             probe.verify()
         if fmt not in _ATTACH_FORMATS:
             raise ValueError(f"format {fmt}")
+    except Image.DecompressionBombError as exc:
+        raise HTTPException(status_code=413, detail="Image has too many pixels.") from exc
+    except Exception as exc:  # noqa: BLE001 - any decode failure means "not an image we take"
+        raise HTTPException(status_code=415, detail="Attach a JPEG, PNG or WEBP image.") from exc
+    if pw * ph > _MAX_ATTACH_PIXELS:
+        raise HTTPException(status_code=413, detail=(
+            f"Image is {pw * ph / 1e6:.0f} megapixels; the limit is "
+            f"{_MAX_ATTACH_PIXELS / 1e6:.0f}. Resize it and attach again."))
+    try:
         source = edit_pipeline.normalize_source(raw)
     except Image.DecompressionBombError as exc:
         raise HTTPException(status_code=413, detail="Image has too many pixels.") from exc
