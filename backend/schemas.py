@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 MAX_DRAFT_NOTE_CHARS = 500
 
@@ -431,11 +431,22 @@ class PreviewResponse(BaseModel):
     preview: str            # data:image/png;base64,...
 
 
+class CropModel(BaseModel):
+    """A 3:4 frame as fractions of the image; may extend past it when zoomed
+    out. Checked against the real image size in ``crop_frame.validate_frame``."""
+    model_config = ConfigDict(allow_inf_nan=False)
+    x: float
+    y: float
+    w: float = Field(gt=0)
+    h: float = Field(gt=0)
+
+
 class ImportPublishRequest(TitleDetailFields):
     productid: str
     file_id: str
     color: str | None = None
     params: EditParamsModel = EditParamsModel()
+    crop: CropModel | None = None
 
 
 class ImportPublishResponse(BaseModel):

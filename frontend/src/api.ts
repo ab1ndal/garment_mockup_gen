@@ -1,4 +1,5 @@
 import { supabase } from "./supabaseClient";
+import type { CropRect } from "./components/cropMath";
 
 // Empty = same origin (single-server deploy, e.g. HF Spaces). For split local
 // dev, set VITE_API_URL=http://localhost:8000 in frontend/.env.
@@ -867,16 +868,40 @@ export const releaseImportShot = (file_id: string) =>
     body: JSON.stringify({ file_id }),
   });
 
+export type { CropRect };
+
+export type ImportPublishResult = { image_url: string; displayorder: number; title_warning?: string | null };
+
 export const publishImportShot = (b: TitleDetailFields & {
   productid: string;
   file_id: string;
   color: string | null;
   params: EditParams;
+  crop?: CropRect;
 }) =>
-  apiFetch<{ image_url: string; displayorder: number; title_warning?: string | null }>("/api/import/publish", {
+  apiFetch<ImportPublishResult>("/api/import/publish", {
     method: "POST",
     body: JSON.stringify(b),
   });
+
+/** Publish an attached file exactly as framed: the server crops it and applies no adjustment. */
+export const publishAttachedShot = (file: File, b: TitleDetailFields & {
+  productid: string;
+  color: string | null;
+  crop: CropRect;
+}) => {
+  const fd = new FormData();
+  fd.append("productid", b.productid);
+  if (b.color) fd.append("color", b.color);
+  fd.append("crop", JSON.stringify(b.crop));
+  if (b.title_detail !== undefined) {
+    fd.append("title_detail", b.title_detail);
+    if (b.expected_title_detail != null) fd.append("expected_title_detail", b.expected_title_detail);
+    fd.append("title_detail_edited", String(b.title_detail_edited));
+  }
+  fd.append("file", file, file.name);
+  return apiUpload<ImportPublishResult>("/api/import/publish-upload", fd);
+};
 
 export const listEditPresets = () =>
   apiFetch<{ presets: EditPreset[] }>("/api/import/presets");

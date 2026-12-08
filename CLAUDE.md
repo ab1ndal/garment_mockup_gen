@@ -64,6 +64,9 @@ The prompt, schema, tag vocabulary and approved examples in `mockup_generator/pr
 
 The prompt section and schema fields (`mockup_generator/prompts/title_detail.md`, `_TITLE_FIELDS` in `describe_prompt.py`) are added at load time and are not vendored, so retail-inventory's describe files stay unchanged and `test_vendored_matches_retail` stays green. Change them here.
 
+### Product Shots Crop
+Product Shots publishes every shot as exactly 3:4, the storefront's frame, so the site shows it as cropped (`mockup_generator/generation/crop_frame.py`, mirrored in `frontend/src/components/cropMath.ts`). Zoomed out, the empty area is blur-filled like the storefront's `BlurFillImage`. A file attached from the computer gets no adjustment, only orientation and crop, and is sent only on Approve (`/api/import/publish-upload`). Frontend tests run with `npm test` (Node's built-in runner).
+
 ### Data Flow
 1. User uploads images or points to a folder
 2. `app.py` selects the appropriate prompt from `prompt.py` based on garment type
