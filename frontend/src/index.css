@@ -571,6 +571,11 @@ td.mono,
   background: var(--surface-2);
   border-color: var(--border);
 }
+.alert-warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
 .empty {
   text-align: center;
   color: var(--text-subtle);
