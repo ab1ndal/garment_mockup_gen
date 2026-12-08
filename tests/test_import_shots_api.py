@@ -139,3 +139,110 @@ def test_publish_rejects_frame_out_of_bounds(client, monkeypatch):
     assert r.status_code == 422
     assert "edge" in r.json()["detail"]
     assert "upload" not in calls and "insert" not in calls
+
+
+# ----- publish an attached image ---------------------------------------------
+
+def _post_upload(client, raw: bytes, crop: str, name="a.png", ctype="image/png"):
+    return client.post("/api/import/publish-upload",
+                       files={"file": (name, raw, ctype)},
+                       data={"productid": "P1", "color": "Red", "crop": crop})
+
+
+FULL = '{"x": 0, "y": 0, "w": 1, "h": 1}'
+
+
+def test_publish_upload_crops_without_any_adjustment(client, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    calls = {}
+    _patch_publish_tail(monkeypatch, calls)
+    src = Image.new("RGB", (600, 800), (120, 125, 130))   # low contrast: autocontrast would stretch it
+    src.paste((100, 100, 100), (0, 0, 300, 400))
+
+    r = _post_upload(client, _png(src), FULL)
+    assert r.status_code == 200, r.text
+    out = Image.open(BytesIO(calls["upload"]["png"])).convert("RGB")
+    assert out.size == (600, 800)
+    assert list(out.getdata()) == list(src.getdata())
+    assert calls["insert"]["theme"] == "Product Shot"
+    assert calls["insert"]["displayorder"] == 20
+
+
+def test_publish_upload_respects_exif_orientation(client, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    calls = {}
+    _patch_publish_tail(monkeypatch, calls)
+    stored = Image.new("RGB", (800, 600), (200, 50, 50))  # landscape as stored
+    exif = Image.Exif()
+    exif[0x0112] = 6                                      # rotate 90 CW to display
+    buf = BytesIO()
+    stored.save(buf, format="JPEG", exif=exif.tobytes())
+
+    r = _post_upload(client, buf.getvalue(), FULL, name="a.jpg", ctype="image/jpeg")
+    assert r.status_code == 200, r.text
+    assert Image.open(BytesIO(calls["upload"]["png"])).size == (600, 800)
+
+
+def test_publish_upload_blur_fills_tall_photo(client, monkeypatch):
+    import json
+    from io import BytesIO
+    from PIL import Image
+    from mockup_generator.generation.crop_frame import default_frame
+    from tests.test_crop_frame import quadrants
+    calls = {}
+    _patch_publish_tail(monkeypatch, calls)
+    f = default_frame(900, 1600)
+
+    r = _post_upload(client, _png(quadrants(900, 1600)),
+                     json.dumps({"x": f.x, "y": f.y, "w": f.w, "h": f.h}))
+    assert r.status_code == 200, r.text
+    assert Image.open(BytesIO(calls["upload"]["png"])).size == (1200, 1600)
+
+
+def test_publish_upload_too_large_is_413(client, monkeypatch):
+    from tests.test_crop_frame import quadrants
+    calls = {}
+    _patch_publish_tail(monkeypatch, calls)
+    monkeypatch.setattr(im, "_MAX_ATTACH_BYTES", 10)
+    r = _post_upload(client, _png(quadrants(30, 40)), FULL)
+    assert r.status_code == 413
+    assert "upload" not in calls
+
+
+def test_publish_upload_non_image_is_415(client, monkeypatch):
+    calls = {}
+    _patch_publish_tail(monkeypatch, calls)
+    r = _post_upload(client, b"not an image", FULL)
+    assert r.status_code == 415
+    assert "JPEG, PNG or WEBP" in r.json()["detail"]
+
+
+def test_publish_upload_gif_is_415(client, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    calls = {}
+    _patch_publish_tail(monkeypatch, calls)
+    buf = BytesIO()
+    Image.new("RGB", (30, 40)).save(buf, format="GIF")
+    r = _post_upload(client, buf.getvalue(), FULL, name="a.gif", ctype="image/gif")
+    assert r.status_code == 415
+
+
+def test_publish_upload_bad_crop_json_is_422(client, monkeypatch):
+    from tests.test_crop_frame import quadrants
+    calls = {}
+    _patch_publish_tail(monkeypatch, calls)
+    r = _post_upload(client, _png(quadrants(30, 40)), '{"x": 0}')
+    assert r.status_code == 422
+    assert "upload" not in calls
+
+
+def test_publish_upload_frame_out_of_bounds_is_422(client, monkeypatch):
+    from tests.test_crop_frame import quadrants
+    calls = {}
+    _patch_publish_tail(monkeypatch, calls)
+    r = _post_upload(client, _png(quadrants(800, 800)), '{"x": 0.5, "y": 0, "w": 0.75, "h": 1}')
+    assert r.status_code == 422
+    assert "upload" not in calls and "insert" not in calls
