@@ -26,7 +26,7 @@ from backend.schemas import (
     PreviewResponse, ReleaseRequest, WarmRequest,
 )
 from mockup_generator.db import edit_presets_repo, productimages_repo, products_repo
-from mockup_generator.generation import edit_pipeline, publish
+from mockup_generator.generation import crop_frame, edit_pipeline, publish
 from mockup_generator.generation.edit_pipeline import EditParams
 from mockup_generator.integrations import drive_client, storage_client
 from mockup_generator.integrations.drive_client import DriveNotConfigured
@@ -107,6 +107,17 @@ def _render(file_id: str, params_model) -> bytes:
                                 EditParams(**params_model.model_dump()))
 
 
+def _crop_png(img: Image.Image, crop) -> bytes:
+    """Crop to the reviewer's 3:4 frame; a frame that doesn't fit this image is a 422."""
+    try:
+        out = crop_frame.crop_to_frame(img, crop_frame.CropRect(**crop.model_dump()))
+    except crop_frame.FrameError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    buf = BytesIO()
+    out.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 @router.get("/products/{productid}/drive-images", response_model=ImportDriveImagesResponse)
 def drive_images(productid: str, user: CurrentUser = Depends(get_current_user),
                  db: Client = Depends(get_db)):
@@ -148,6 +159,8 @@ def release(req: ReleaseRequest, user: CurrentUser = Depends(get_current_user)):
 def publish_shot(req: ImportPublishRequest, user: CurrentUser = Depends(get_current_user),
                  db: Client = Depends(get_db)):
     png = _render(req.file_id, req.params)
+    if req.crop is not None:
+        png = _crop_png(_decode(png), req.crop)
     order = productimages_repo.next_product_shot_order(db, req.productid)
     slug = storage_client.slugify(req.color)
     stem = "_".join(p for p in (req.productid, slug, str(order)) if p)

@@ -71,3 +71,71 @@ def test_drive_images_lists_folder(client, monkeypatch):
     r = client.get("/api/import/products/P1/drive-images")
     assert r.status_code == 200
     assert r.json()["loose"][0]["id"] == "i1"
+
+
+# ----- crop on publish -------------------------------------------------------
+
+def _png(img) -> bytes:
+    from io import BytesIO
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _patch_publish_tail(monkeypatch, calls):
+    monkeypatch.setattr(im.storage_client, "slugify", lambda c: "red")
+    monkeypatch.setattr(im.storage_client, "short_hex", lambda: "abcd1234")
+    monkeypatch.setattr(im.productimages_repo, "next_product_shot_order", lambda db, pid: 20)
+
+    def _upload(pid, png, key):
+        calls["upload"] = {"png": png, "key": key}
+        return "https://pub/x.webp"
+    monkeypatch.setattr(im.publish, "upload_web_images", _upload)
+
+    def _insert(db, **kw):
+        calls["insert"] = kw
+        return {}
+    monkeypatch.setattr(im.productimages_repo, "insert", _insert)
+    monkeypatch.setattr(im, "save_title_detail", lambda *a, **k: None)
+
+
+def test_publish_with_crop_uploads_3x4_region(client, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from tests.test_crop_frame import RED, quadrants
+    calls = {}
+    monkeypatch.setattr(im, "_render", lambda fid, params: _png(quadrants(800, 800)))
+    _patch_publish_tail(monkeypatch, calls)
+
+    r = client.post("/api/import/publish", json={
+        "productid": "P1", "file_id": "f1", "params": {},
+        "crop": {"x": 0, "y": 0, "w": 0.375, "h": 0.5}})
+    assert r.status_code == 200
+    out = Image.open(BytesIO(calls["upload"]["png"]))
+    assert out.size == (300, 400) and out.convert("RGB").getpixel((150, 200)) == RED
+
+
+def test_publish_without_crop_is_unchanged(client, monkeypatch):
+    from tests.test_crop_frame import quadrants
+    calls = {}
+    rendered = _png(quadrants(800, 800))
+    monkeypatch.setattr(im, "_render", lambda fid, params: rendered)
+    _patch_publish_tail(monkeypatch, calls)
+
+    r = client.post("/api/import/publish", json={"productid": "P1", "file_id": "f1", "params": {}})
+    assert r.status_code == 200
+    assert calls["upload"]["png"] == rendered
+
+
+def test_publish_rejects_frame_out_of_bounds(client, monkeypatch):
+    from tests.test_crop_frame import quadrants
+    calls = {}
+    monkeypatch.setattr(im, "_render", lambda fid, params: _png(quadrants(800, 800)))
+    _patch_publish_tail(monkeypatch, calls)
+
+    r = client.post("/api/import/publish", json={
+        "productid": "P1", "file_id": "f1", "params": {},
+        "crop": {"x": 0.5, "y": 0, "w": 0.75, "h": 1.0}})
+    assert r.status_code == 422
+    assert "edge" in r.json()["detail"]
+    assert "upload" not in calls and "insert" not in calls
